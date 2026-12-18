@@ -3,7 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FIT/TCX Activity Inspector v0.9</title>
+<meta name="app-version" content="0.12">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+<title>FIT/TCX Activity Inspector v0.12</title>
 <style>
 body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#f6f6f8;color:#111;margin:0;padding:14px;max-width:1100px;margin-inline:auto}
 .card{background:white;border-radius:18px;padding:14px;margin:12px 0;box-shadow:0 2px 12px #0001}
@@ -15,7 +19,7 @@ label{display:inline-flex;align-items:center;gap:6px;margin:4px 8px 4px 0}
 .controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:8px 0}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}
 .metric{background:#f2f2f5;border-radius:15px;padding:11px}.v{font-size:25px;font-weight:800}.l{font-size:12px;color:#666}
-canvas{width:100%;height:360px;border:1px solid #ddd;border-radius:16px;background:white;touch-action:none}
+canvas{width:100%;height:360px;border:1px solid #ddd;border-radius:16px;background:white;touch-action:pan-y}
 textarea{width:100%;height:120px;border:1px solid #ccc;border-radius:12px;font-family:monospace}
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{border-bottom:1px solid #eee;padding:7px;text-align:right}td:first-child,th:first-child{text-align:left}
 .compare{margin-top:12px;padding:10px;background:#f7f7f9;border-radius:12px}
@@ -23,13 +27,16 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{border-bottom:1px
 </style>
 </head>
 <body>
-<h1>FIT/TCX Activity Inspector v0.9</h1>
-<div class="muted">Stöd för .FIT och .TCX. v0.9 innehåller Fēnix 9-fixen och flerkurvsdiagram: Puls visas alltid, Effekt väljs automatiskt när den finns (annars Fart), och du kan lägga till Fart, Effekt, Höjd och Rörelsefrekvens samtidigt. Varje kurva får automatisk egen skala.</div>
+<h1>FIT/TCX Activity Inspector v0.12</h1>
+<div class="muted">Stöd för .FIT och .TCX. v0.12 visar aktivitetens startdatum och klockslag i enhetens tidszon och innehåller Fēnix 9-fixen, flerkurvsdiagram, förbättrad Android/Samsung-kompatibilitet och mobilvänligare grafgester: vertikal svepning över grafen scrollar sidan, medan tydlig horisontell dragning markerar ett intervall.</div>
 
 <div class="card">
 <h2>1. Öppna fil</h2>
 <input id="file" type="file" accept=".fit,.FIT,.tcx,.TCX">
 <button id="demo" class="secondary">Demo</button>
+<button id="refreshApp" class="secondary">Hämta senaste version</button>
+<div id="versionNote" class="muted" style="margin-top:6px">Version 0.12</div>
+<div id="activityStart" style="font-weight:700;margin:8px 0" aria-live="polite"></div>
 <div id="status" class="muted">Ingen fil laddad.</div>
 </div>
 
@@ -53,7 +60,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{border-bottom:1px
 <button id="middle" class="secondary">20–90%</button>
 <button id="after15" class="secondary">Efter 15 min</button>
 </div>
-<div class="muted">Dra i diagrammet för att markera. Med “Zooma på markering” aktiverat förstoras intervallet när du släpper. Alla ikryssade kurvor visas samtidigt med automatisk skala; höjd visas blå streckad. “Hela aktiviteten” återställer både markering och zoom.</div>
+<div class="muted">Dra i diagrammet för att markera. På mobil scrollar ett svep uppåt/nedåt sidan; markering startar först vid en tydlig horisontell dragning. Med “Zooma på markering” aktiverat förstoras intervallet när du släpper. Alla ikryssade kurvor visas samtidigt med automatisk skala; höjd visas blå streckad. “Hela aktiviteten” återställer både markering och zoom.</div>
 </div>
 
 <div class="card">
@@ -83,9 +90,11 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{border-bottom:1px
 </div>
 
 <script>
-let records=[],selStart=0,selEnd=0,dragging=false,fileSummary=null,sourceKind='',viewStart=0,viewEnd=0;
+const APP_VERSION='0.12';
+let records=[],selStart=0,selEnd=0,dragging=false,dragCandidate=false,dragPointerId=null,dragOriginX=0,dragOriginY=0,fileSummary=null,sourceKind='',activityStart=NaN,viewStart=0,viewEnd=0;
+function last(a){return a&&a.length?a[a.length-1]:undefined}
 const $=id=>document.getElementById(id),FIT_EPOCH=Date.UTC(1989,11,31)/1000;
-const file=$('file'),status=$('status'),demo=$('demo'),chart=$('chart'),startMin=$('startMin'),endMin=$('endMin'),apply=$('apply'),full=$('full'),middle=$('middle'),after15=$('after15');
+const file=$('file'),status=$('status'),demo=$('demo'),refreshApp=$('refreshApp'),versionNote=$('versionNote'),chart=$('chart'),startMin=$('startMin'),endMin=$('endMin'),apply=$('apply'),full=$('full'),middle=$('middle'),after15=$('after15');
 const showHr=$('showHr'),showPower=$('showPower'),showSpeed=$('showSpeed'),showAltitude=$('showAltitude'),showFrequency=$('showFrequency'),zoomOnSelect=$('zoomOnSelect');
 const mPeriod=$('mPeriod'),mDur=$('mDur'),mHr=$('mHr'),mHrMax=$('mHrMax'),mSpeed=$('mSpeed'),mPace=$('mPace'),mPower=$('mPower'),mFreq=$('mFreq'),mDist=$('mDist'),mAscent=$('mAscent'),mDescent=$('mDescent'),mElev=$('mElev'),fitCompare=$('fitCompare'),makeRow=$('makeRow'),rowBox=$('rowBox'),preview=$('preview');
 function fmt(x,d=1){return Number.isFinite(x)?x.toFixed(d):'–'}
@@ -94,7 +103,7 @@ function pace(k){if(!k||k<=0)return'–';let s=3600/k;return`${Math.floor(s/60)}
 function mean(a){a=a.filter(Number.isFinite);return a.length?a.reduce((x,y)=>x+y,0)/a.length:NaN}
 
 function parseTcx(text){
-  fileSummary=null;sourceKind='TCX';
+  fileSummary=null;sourceKind='TCX';activityStart=NaN;
   let xml=new DOMParser().parseFromString(text,'application/xml');
   if(xml.querySelector('parsererror'))throw Error('TCX kunde inte läsas.');
   let pts=[...xml.getElementsByTagNameNS('*','Trackpoint')],out=[];
@@ -109,6 +118,7 @@ function parseTcx(text){
     let ce=tp.getElementsByTagNameNS('*','Cadence');if(ce.length){let v=+ce[0].textContent.trim();if(Number.isFinite(v))cadence=v}
     out.push({t,hr,distance,altitude,speed,power,frequencyRaw:cadence,frequencyNormalized:cadence});
   }
+  let ids=[...xml.getElementsByTagNameNS('*','Activity')].map(a=>Date.parse(a.getElementsByTagNameNS('*','Id')[0]?.textContent)/1000).filter(Number.isFinite);if(ids.length)activityStart=Math.min(...ids);
   let laps=[...xml.getElementsByTagNameNS('*','Lap')],timer=0,dist=0;
   for(let lap of laps){let tt=lap.getElementsByTagNameNS('*','TotalTimeSeconds')[0],dd=lap.getElementsByTagNameNS('*','DistanceMeters')[0];let tv=tt?+tt.textContent.trim():NaN,dv=dd?+dd.textContent.trim():NaN;if(Number.isFinite(tv))timer+=tv;if(Number.isFinite(dv))dist+=dv}
   if(timer>0||dist>0)fileSummary={totalTimer:timer||NaN,totalDistance:dist||NaN};
@@ -118,7 +128,7 @@ function parseTcx(text){
 function ru(dv,o,s,l,sg=false){if(s==1)return sg?dv.getInt8(o):dv.getUint8(o);if(s==2)return sg?dv.getInt16(o,l):dv.getUint16(o,l);if(s==4)return sg?dv.getInt32(o,l):dv.getUint32(o,l);return NaN}
 function bs(b){return[0x83,0x85,0x86,0x8e].includes(b)}
 function parseFit(buf){
-  sourceKind='FIT';fileSummary=null;
+  sourceKind='FIT';fileSummary=null;activityStart=NaN;
   let dv=new DataView(buf),hs=dv.getUint8(0);
   if(String.fromCharCode(...new Uint8Array(buf,8,4))!='.FIT')throw Error('Inte FIT.');
   let off=hs,end=hs+dv.getUint32(4,true),defs={},out=[],lastTs=0,sessions=[];
@@ -142,7 +152,7 @@ function parseFit(buf){
     off+=def.size;return r
   }
   function addSession(r){
-    let x=r.raw||{},s={
+    let x=r.raw||{};if(Number.isFinite(x[2])&&x[2]>0&&x[2]<4294967295){let t=x[2]+FIT_EPOCH;activityStart=Number.isFinite(activityStart)?Math.min(activityStart,t):t}let s={
       totalElapsed:Number.isFinite(x[7])?x[7]/1000:NaN,
       totalTimer:Number.isFinite(x[8])?x[8]/1000:NaN,
       totalDistance:Number.isFinite(x[9])?x[9]/100:NaN,
@@ -198,14 +208,18 @@ function norm(recs){
   return recs.map((r,i)=>{let rr={...r,elapsed:r.t-t0};if(!Number.isFinite(rr.speed)&&i>0&&Number.isFinite(rr.distance)&&Number.isFinite(recs[i-1].distance)){let dt=rr.t-recs[i-1].t,dd=rr.distance-recs[i-1].distance;rr.speed=dt>0?dd/dt*3.6:NaN}return rr}).filter(r=>Number.isFinite(r.elapsed))
 }
 function load(recs,name){
-  records=norm(recs);if(!records.length){status.innerHTML='<span class="bad">Inga data.</span>';return}
-  selStart=0;selEnd=records.at(-1).elapsed;viewStart=0;viewEnd=selEnd;sync();
+  $('activityStart').textContent='';records=norm(recs);if(!records.length){status.innerHTML='<span class="bad">Inga data.</span>';return}
+  let ts=Number.isFinite(activityStart)?activityStart:records[0].t;
+  if(sourceKind!=='DEMO'&&Number.isFinite(ts))$('activityStart').textContent=(Number.isFinite(activityStart)?'Aktivitetens start: ':'Första datapunkt: ')+new Date(ts*1000).toLocaleString('sv-SE',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'short'});
+  selStart=0;selEnd=last(records).elapsed;viewStart=0;viewEnd=selEnd;sync();
   updateSeriesDefaults();
   let extra=fileSummary&&Number.isFinite(fileSummary.totalTimer)?` Garmin-tid ${secToClock(fileSummary.totalTimer)}.`:'';
   status.innerHTML=`<span class="ok">Laddad:</span> ${name} — ${records.length} punkter, datapunkter ${secToClock(selEnd)}.${extra}`;
   draw();calc()
 }
-file.onchange=async e=>{let f=e.target.files[0];if(!f)return;try{if(f.name.toLowerCase().endsWith('.tcx'))load(parseTcx(await f.text()),f.name);else load(parseFit(await f.arrayBuffer()),f.name)}catch(err){status.innerHTML='<span class="bad">Fel:</span> '+err.message}};
+function readFileText(f){return new Promise((resolve,reject)=>{let r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(r.error||Error('Filen kunde inte läsas.'));r.readAsText(f)})}
+function readFileBuffer(f){return new Promise((resolve,reject)=>{let r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(r.error||Error('Filen kunde inte läsas.'));r.readAsArrayBuffer(f)})}
+file.onchange=async e=>{let f=e.target.files[0];if(!f)return;$('activityStart').textContent='';status.textContent='Läser '+f.name+'…';try{if(f.name.toLowerCase().endsWith('.tcx'))load(parseTcx(await readFileText(f)),f.name);else load(parseFit(await readFileBuffer(f)),f.name)}catch(err){status.innerHTML='<span class="bad">Fel:</span> '+(err&&err.message?err.message:String(err))}};
 demo.onclick=()=>{fileSummary=null;sourceKind='DEMO';let rec=[],d=0;for(let i=0;i<3000;i++){let speed=i<1500?11.5:12,dadd=speed/3.6;d+=dadd;rec.push({t:FIT_EPOCH+i,hr:120+45*(1-Math.exp(-i/400))+Math.sin(i/70)*3,speed,distance:d,altitude:20+Math.sin(i/200)*5,power:140+25*Math.sin(i/110),frequencyRaw:82+3*Math.sin(i/80),frequencyNormalized:82+3*Math.sin(i/80)})}load(rec,'demo')};
 
 function sync(){startMin.value=(Math.min(selStart,selEnd)/60).toFixed(1);endMin.value=(Math.max(selStart,selEnd)/60).toFixed(1)}
@@ -215,17 +229,56 @@ function selectedRightMetricKeys(){
 }
 function chartRightMargin(){return BASE_RIGHT+selectedRightMetricKeys().length*AXIS_COL}
 function xToT(x){
-  let r=chart.getBoundingClientRect(),v0=viewStart,v1=viewEnd||records.at(-1).elapsed,R=chartRightMargin();
+  let r=chart.getBoundingClientRect(),v0=viewStart,v1=viewEnd||last(records).elapsed,R=chartRightMargin();
   let cx=(x-r.left)/r.width*chart.width;let f=(cx-CHART_L)/(chart.width-CHART_L-R);
   return Math.max(v0,Math.min(v1,v0+f*(v1-v0)))
 }
-chart.onpointerdown=e=>{if(!records.length)return;dragging=true;selStart=xToT(e.clientX);selEnd=selStart;draw()};
-chart.onpointermove=e=>{if(!dragging)return;selEnd=xToT(e.clientX);sync();draw();calc()};
-chart.onpointerup=e=>{if(!dragging)return;dragging=false;if(selEnd<selStart)[selStart,selEnd]=[selEnd,selStart];sync();calc();if(zoomOnSelect.checked&&selEnd-selStart>1){viewStart=selStart;viewEnd=selEnd}draw()};
-apply.onclick=()=>{selStart=+startMin.value*60;selEnd=+endMin.value*60;if(selEnd<selStart)[selStart,selEnd]=[selEnd,selStart];selStart=Math.max(0,selStart);selEnd=Math.min(records.length?records.at(-1).elapsed:selEnd,selEnd);if(zoomOnSelect.checked&&selEnd-selStart>1){viewStart=selStart;viewEnd=selEnd}draw();calc()};
-full.onclick=()=>{if(!records.length)return;selStart=0;selEnd=records.at(-1).elapsed;viewStart=0;viewEnd=selEnd;sync();draw();calc()};
-middle.onclick=()=>{if(!records.length)return;let T=records.at(-1).elapsed;selStart=.2*T;selEnd=.9*T;sync();if(zoomOnSelect.checked){viewStart=selStart;viewEnd=selEnd}draw();calc()};
-after15.onclick=()=>{if(!records.length)return;let T=records.at(-1).elapsed;selStart=Math.min(900,T);selEnd=T;sync();if(zoomOnSelect.checked){viewStart=selStart;viewEnd=selEnd}draw();calc()};
+function beginChartSelection(e){
+  dragging=true;dragCandidate=false;
+  selStart=xToT(e.clientX);selEnd=selStart;
+  try{chart.setPointerCapture(e.pointerId)}catch(_){}
+  draw()
+}
+function clearChartGesture(){
+  dragging=false;dragCandidate=false;dragPointerId=null
+}
+chart.onpointerdown=e=>{
+  if(!records.length)return;
+  if(e.pointerType==='mouse'&&e.button!==0)return;
+  dragPointerId=e.pointerId;dragOriginX=e.clientX;dragOriginY=e.clientY;dragCandidate=true;
+  if(e.pointerType==='mouse')beginChartSelection(e)
+};
+chart.onpointermove=e=>{
+  if(dragPointerId!==e.pointerId)return;
+  if(!dragging&&dragCandidate){
+    let dx=e.clientX-dragOriginX,dy=e.clientY-dragOriginY;
+    if(Math.hypot(dx,dy)<10)return;
+    if(e.pointerType!=='mouse'&&Math.abs(dx)<Math.abs(dy)*1.35){
+      clearChartGesture();
+      return
+    }
+    beginChartSelection(e)
+  }
+  if(!dragging)return;
+  if(e.cancelable)e.preventDefault();
+  selEnd=xToT(e.clientX);sync();draw();calc()
+};
+chart.onpointerup=e=>{
+  if(dragPointerId!==e.pointerId)return;
+  if(!dragging){clearChartGesture();return}
+  dragging=false;
+  if(selEnd<selStart)[selStart,selEnd]=[selEnd,selStart];
+  sync();calc();
+  if(zoomOnSelect.checked&&selEnd-selStart>1){viewStart=selStart;viewEnd=selEnd}
+  dragCandidate=false;dragPointerId=null;draw()
+};
+chart.onpointercancel=e=>{if(dragPointerId===e.pointerId)clearChartGesture()};
+apply.onclick=()=>{selStart=+startMin.value*60;selEnd=+endMin.value*60;if(selEnd<selStart)[selStart,selEnd]=[selEnd,selStart];selStart=Math.max(0,selStart);selEnd=Math.min(records.length?last(records).elapsed:selEnd,selEnd);if(zoomOnSelect.checked&&selEnd-selStart>1){viewStart=selStart;viewEnd=selEnd}draw();calc()};
+full.onclick=()=>{if(!records.length)return;let ts=Number.isFinite(activityStart)?activityStart:records[0].t;
+  if(sourceKind!=='DEMO'&&Number.isFinite(ts))$('activityStart').textContent=(Number.isFinite(activityStart)?'Aktivitetens start: ':'Första datapunkt: ')+new Date(ts*1000).toLocaleString('sv-SE',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'short'});
+  selStart=0;selEnd=last(records).elapsed;viewStart=0;viewEnd=selEnd;sync();draw();calc()};
+middle.onclick=()=>{if(!records.length)return;let T=last(records).elapsed;selStart=.2*T;selEnd=.9*T;sync();if(zoomOnSelect.checked){viewStart=selStart;viewEnd=selEnd}draw();calc()};
+after15.onclick=()=>{if(!records.length)return;let T=last(records).elapsed;selStart=Math.min(900,T);selEnd=T;sync();if(zoomOnSelect.checked){viewStart=selStart;viewEnd=selEnd}draw();calc()};
 [showPower,showSpeed,showAltitude,showFrequency].forEach(el=>el.onchange=draw);
 
 const METRICS={
@@ -254,7 +307,7 @@ function drawSeries(ctx,recset,field,px,py,dashed=false){
 function draw(){
   let c=chart,ctx=c.getContext('2d'),W=c.width,H=c.height;ctx.clearRect(0,0,W,H);ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);if(!records.length)return;
   const L=CHART_L,R=chartRightMargin(),TOP=CHART_TOP,BOT=CHART_BOTTOM,PH=H-TOP-BOT;
-  let T=records.at(-1).elapsed,v0=Math.max(0,Math.min(viewStart,T)),v1=Math.max(v0+1,Math.min(viewEnd||T,T));
+  let T=last(records).elapsed,v0=Math.max(0,Math.min(viewStart,T)),v1=Math.max(v0+1,Math.min(viewEnd||T,T));
   let recset=records.filter(r=>r.elapsed>=v0&&r.elapsed<=v1);if(!recset.length)recset=records;
   let leftM=METRICS.hr,leftE=metricExtent(leftM,recset),rightKeys=selectedRightMetricKeys().filter(k=>hasMetricData(k));
   let rightSeries=rightKeys.map((k,i)=>({key:k,m:METRICS[k],e:metricExtent(METRICS[k],recset),axisX:W-R+i*AXIS_COL+10})).filter(x=>x.e);
@@ -278,12 +331,12 @@ function draw(){
 }
 
 function valueAt(t,field){
-  if(!records.length)return NaN;if(t<=records[0].elapsed){let v=records[0][field];return Number.isFinite(v)?v:NaN}if(t>=records.at(-1).elapsed){let v=records.at(-1)[field];return Number.isFinite(v)?v:NaN}
+  if(!records.length)return NaN;if(t<=records[0].elapsed){let v=records[0][field];return Number.isFinite(v)?v:NaN}if(t>=last(records).elapsed){let v=last(records)[field];return Number.isFinite(v)?v:NaN}
   let lo=0,hi=records.length-1;while(lo+1<hi){let m=(lo+hi)>>1;if(records[m].elapsed<t)lo=m;else hi=m}
   let i=lo,j=hi;while(i>=0&&!Number.isFinite(records[i][field]))i--;while(j<records.length&&!Number.isFinite(records[j][field]))j++;if(i<0||j>=records.length)return NaN;
   let r1=records[i],r2=records[j];if(r2.elapsed===r1.elapsed)return r1[field];let f=(t-r1.elapsed)/(r2.elapsed-r1.elapsed);return r1[field]+f*(r2[field]-r1[field])
 }
-function clippedSeries(a,b,field){let arr=[],va=valueAt(a,field),vb=valueAt(b,field);if(Number.isFinite(va))arr.push({t:a,v:va});for(let r of records)if(r.elapsed>a&&r.elapsed<b&&Number.isFinite(r[field]))arr.push({t:r.elapsed,v:r[field]});if(Number.isFinite(vb)&&(arr.length==0||b>arr.at(-1).t))arr.push({t:b,v:vb});return arr}
+function clippedSeries(a,b,field){let arr=[],va=valueAt(a,field),vb=valueAt(b,field);if(Number.isFinite(va))arr.push({t:a,v:va});for(let r of records)if(r.elapsed>a&&r.elapsed<b&&Number.isFinite(r[field]))arr.push({t:r.elapsed,v:r[field]});if(Number.isFinite(vb)&&(arr.length==0||b>last(arr).t))arr.push({t:b,v:vb});return arr}
 function timeWeightedMean(a,b,field){let s=clippedSeries(a,b,field);if(s.length<2)return s.length?s[0].v:NaN;let area=0,dtot=0;for(let i=1;i<s.length;i++){let dt=s[i].t-s[i-1].t;if(dt>0){area+=(s[i-1].v+s[i].v)*0.5*dt;dtot+=dt}}return dtot?area/dtot:NaN}
 function ascentFromSeries(series){
   let alts=series.map(x=>x.v).filter(Number.isFinite);if(alts.length<3)return{asc:NaN,des:NaN};
@@ -294,12 +347,12 @@ function ascentFromSeries(series){
   let delta=last-start;if(delta>minClimb)asc+=delta;else if(delta<-minClimb)des+=-delta;return{asc,des}
 }
 function calc(){
-  if(!records.length)return;let a=Math.max(0,Math.min(selStart,selEnd)),b=Math.min(records.at(-1).elapsed,Math.max(selStart,selEnd));if(b<=a)return;
-  let T=records.at(-1).elapsed,isFull=a<=0.5&&b>=T-0.5,dur=b-a;
+  if(!records.length)return;let a=Math.max(0,Math.min(selStart,selEnd)),b=Math.min(last(records).elapsed,Math.max(selStart,selEnd));if(b<=a)return;
+  let T=last(records).elapsed,isFull=a<=0.5&&b>=T-0.5,dur=b-a;
   let d0=valueAt(a,'distance'),d1=valueAt(b,'distance'),dist=Number.isFinite(d0)&&Number.isFinite(d1)?(d1-d0)/1000:NaN;
   let hr=timeWeightedMean(a,b,'hr'),hrs=records.filter(r=>r.elapsed>=a&&r.elapsed<=b&&Number.isFinite(r.hr)).map(r=>r.hr),hrm=hrs.length?Math.max(...hrs):NaN;
   let power=timeWeightedMean(a,b,'power'),freq=timeWeightedMean(a,b,'frequencyNormalized');
-  let altSeries=clippedSeries(a,b,'altitude'),elev=altSeries.length>1?altSeries.at(-1).v-altSeries[0].v:NaN,adCalc=ascentFromSeries(altSeries);
+  let altSeries=clippedSeries(a,b,'altitude'),elev=altSeries.length>1?last(altSeries).v-altSeries[0].v:NaN,adCalc=ascentFromSeries(altSeries);
   let displayDur=dur;
   if(isFull&&fileSummary){
     if(Number.isFinite(fileSummary.totalTimer)&&fileSummary.totalTimer>0)displayDur=fileSummary.totalTimer;
@@ -320,6 +373,29 @@ function calc(){
   window.lastStats={a,b,dur:displayDur,hr,hrm,speed,power,freq,dist,elev,ascent:adCalc.asc,descent:adCalc.des}
 }
 makeRow.onclick=()=>{let st=window.lastStats;if(!st)return;let row={duration_min:+(st.dur/60).toFixed(2),duration_h:+(st.dur/3600).toFixed(3),avg_hr:Number.isFinite(st.hr)?Math.round(st.hr):'',max_hr:Number.isFinite(st.hrm)?Math.round(st.hrm):'',avg_speed_kmh:Number.isFinite(st.speed)?+st.speed.toFixed(2):'',avg_power_w:Number.isFinite(st.power)?Math.round(st.power):'',movement_frequency_cpm:Number.isFinite(st.freq)?+st.freq.toFixed(1):'',pace:pace(st.speed),distance_km:Number.isFinite(st.dist)?+st.dist.toFixed(3):'',ascent_m:Number.isFinite(st.ascent)?Math.round(st.ascent):'',descent_m:Number.isFinite(st.descent)?Math.round(st.descent):'',elev_delta_m:Number.isFinite(st.elev)?Math.round(st.elev):'',note:'selected stable segment'};rowBox.value=Object.values(row).join('\t')+'\n\n'+JSON.stringify(row,null,2);preview.innerHTML='<tr>'+Object.keys(row).map(k=>`<th>${k}</th>`).join('')+'</tr><tr>'+Object.values(row).map(v=>`<td>${v}</td>`).join('')+'</tr>'}
+
+function forceFresh(){
+  let base=location.origin+location.pathname;
+  location.replace(base+'?v='+encodeURIComponent(APP_VERSION)+'&fresh='+Date.now());
+}
+async function checkFreshVersion(){
+  if(location.protocol!=='http:'&&location.protocol!=='https:')return;
+  try{
+    let base=location.origin+location.pathname;
+    let r=await fetch(base+'?versioncheck='+Date.now(),{cache:'no-store'});
+    if(!r.ok)return;
+    let txt=await r.text(),m=txt.match(/<meta\s+name=["']app-version["']\s+content=["']([^"']+)["']/i);
+    if(m&&m[1]&&m[1]!==APP_VERSION){
+      versionNote.innerHTML='<span class="ok">Ny version '+m[1]+' hittad – laddar om…</span>';
+      location.replace(base+'?v='+encodeURIComponent(m[1])+'&fresh='+Date.now());
+    }
+  }catch(e){}
+}
+refreshApp.onclick=forceFresh;
+window.addEventListener('error',e=>{if(status&&(!records||!records.length))status.innerHTML='<span class="bad">Webbläsarfel:</span> '+(e.message||'okänt fel')});
+window.addEventListener('unhandledrejection',e=>{if(status&&(!records||!records.length)){let x=e.reason;status.innerHTML='<span class="bad">Webbläsarfel:</span> '+(x&&x.message?x.message:String(x||'okänt fel'))}});
+setTimeout(checkFreshVersion,600);
+
 </script>
 </body>
 </html>
